@@ -1,0 +1,822 @@
+% Supplementary material for the author response, paper 15851 (ICASSP 2027).
+% Generated from supp_template.tex by tools/make_supplement_tex.py; edit the template, not this file.
+\documentclass[journal]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs/}}
+\newcommand{\lnber}{$-\ln(\mathrm{BER})$}
+\newcommand{\ebno}{$E_b/N_0$}
+\newcommand{\x}{$\times$}
+\renewcommand{\arraystretch}{1.08}
+\hyphenation{Efficient-MPT Cross-MPT}
+
+\begin{document}
+
+\title{Supplementary Material for the Author Response:\\
+Recurrent Error Correction Code Transformers With Efficient Message-Passing Attention and Syndrome-Gated Early Exit}
+
+\author{Elaheh~Bassak and Elvino~Sousa%
+\thanks{The authors are with the Department of Electrical and Computer Engineering, University of Toronto, Toronto, ON, Canada
+(e-mail: e.bassak@mail.utoronto.ca; sousa@comm.utoronto.ca).}%
+\thanks{This document accompanies the author response for Paper 15851, IEEE ICASSP 2027. Code and all numerical results are
+available at \protect\url{https://github.com/elahebassak/R-ECCT}.}}
+
+\markboth{Paper 15851, IEEE ICASSP 2027: Supplementary Material for the Author Response}%
+{Bassak and Sousa: Supplementary Material for the Author Response}
+
+\maketitle
+
+\begin{abstract}
+This document answers every point raised by Reviewers 9F30 and 8977 with measurements obtained during the response period.
+It reports (i) a paired evaluation of syndrome-gated early exit against full-budget decoding on the same trained weights and the
+same received words, (ii) wall-clock decoding time and a complete count of floating-point operations (FLOPs), (iii) the original
+Error Correction Code Transformer (ECCT) and a non-recurrent decoder built on efficient error-correcting (EEC) attention as
+baselines, and (iv) ablations of weight tying, evidence re-injection, the gate, and deep supervision.
+Over 51 operating points, early exit never increased the frame error rate (FER) and lowered it by up to
+28\%. With batch compaction, early exit raises the measured throughput of the recurrent EEC decoder (R-EEC) by 3.9\x{} to
+4.8\x{} at 6~dB on the Polar$(64,32)$ code, close to the iteration bound of 5.2\x. The recurrent ECCT decoder (R-ECCT) exceeds the
+original six-layer ECCT on all three codes with 43\% to 56\% of its parameters.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Error correcting codes, transformer decoders, recurrent computation, adaptive computation, message passing.
+\end{IEEEkeywords}
+
+% =====================================================================================================================
+\section{Introduction}
+\IEEEPARstart{T}{he} author response is limited to 400 words. This document gives the complete results behind it, organized by
+reviewer point. Table~\ref{tab:map} lists the points and the sections that answer them.
+
+\emph{Protocol.} The codes are Polar$(64,32)$, Bose--Chaudhuri--Hocquenghem (BCH) $(63,51)$, and Polar$(128,64)$. Every model is trained for 1000 epochs of 1000 batches of 128 words on the all-zero codeword, with \ebno{}
+drawn from 2~dB to 7~dB, and is tested with at least 100 frame errors and $10^5$ words per \ebno{} point. The metric is the negative
+natural logarithm of the bit error rate (BER), \lnber, for which higher is better. In the accuracy tables the best value in each
+column is in bold. Evaluation and timing use one NVIDIA A100 graphics processing unit (GPU) with 40~GB of memory. Every number
+in this document is stored, together with the run it comes from, in the file \texttt{rebuttal/rebuttal\_results\_all.csv} of the
+repository, and the code that produced it is in the same repository.
+
+\emph{Summary of the new results.}
+\begin{itemize}
+\item \emph{Accuracy.} R-ECCT exceeds the original six-layer ECCT, trained with its authors' code, on all three codes with 43\% to
+56\% of its parameters: 9.70 against 9.12, 10.00 against 9.81, and 10.02 against 8.92 at 6~dB (Section~\ref{sec:base}).
+\item \emph{Early exit is safe.} Over 51 paired operating points, early exit never increased the FER and lowered it by up
+to 28\% (Section~\ref{sec:exit}).
+\item \emph{Early exit is fast.} With batch compaction, the measured throughput of R-EEC rises by 3.9\x{} to 4.8\x{} at 6~dB on
+Polar$(64,32)$, close to the iteration bound of 5.2\x{} (Section~\ref{sec:speed}).
+\item \emph{Faster than single-pass decoders.} At 6~dB, R-EEC with early exit decodes 2.8\x{} to
+3.9\x{} faster than a non-recurrent EEC decoder with 4.5 times its parameters, and R-ECCT is
+2.0\x{} to 2.5\x{} faster than the six-layer ECCT while being more accurate
+(Section~\ref{sec:time}).
+\item \emph{Source of the gain.} Iterating one weight-tied transformer block gives the accuracy, and deep supervision gives the
+early exit: 1.16 instead of 2.02 iterations at 6~dB (Section~\ref{sec:abl}).
+\end{itemize}
+
+\begin{table*}[!t]
+\caption{Reviewer Points (Paraphrased) and the Sections That Answer Them}
+\label{tab:map}
+\centering
+\begin{tabular}{@{}llp{11.6cm}l@{}}
+\toprule
+Reviewer & Point & Request & Answered in \\
+\midrule
+9F30 & 1 & A zero syndrome certifies a codeword, not the transmitted one; report paired BER and FER for early-exit and full-budget decoding. & Section~\ref{sec:exit} \\
+9F30 & 2 & The fivefold saving counts iterations; report end-to-end latency and complete FLOP accounting, including the syndrome check and its scaling with the code length. & Section~\ref{sec:speed} \\
+9F30 & 3 & State the dimensions in the key update; explain why recurrent and non-recurrent ECCT rows have identical parameter counts. & Section~\ref{sec:dims} \\
+9F30 & 4 & Add ablations (plain weight tying, no deep supervision), non-recurrent baselines, and a discussion of the recurrent neural decoders of Nachmani \emph{et al.} & Sections~\ref{sec:base}, \ref{sec:abl}, \ref{sec:bp} \\
+\midrule
+8977 & 1 & Clarify the early-exit claim of Section~3.3 of the paper; compare BER with and without early exit on the same trained model. & Section~\ref{sec:exit} \\
+8977 & 2 & Report the actual runtime, because per-word stopping may add overhead under GPU batching. & Section~\ref{sec:speed} \\
+8977 & 3 & Compare with the cross-attention and efficient message-passing transformers, in particular the non-recurrent version of R-EEC; ablate gated re-injection and deep supervision. & Sections~\ref{sec:base}, \ref{sec:abl} \\
+8977 & 4 & State the dimensions of the degree normalization in Eq.~(4); explain the learned initial state at $T=1$. & Section~\ref{sec:dims} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% =====================================================================================================================
+\section{Early Exit: What Is Guaranteed and What It Changes}
+\label{sec:exit}
+\emph{This section answers points 9F30-1 and 8977-1.}
+
+\subsection{Guarantee}
+Two properties hold exactly. First, a word that exits at iteration $t$ returns precisely the decision that the full-budget decoder
+holds at iteration $t$, because both run the same weights on the same input up to that iteration. Second, a zero syndrome
+certifies that this decision is a valid codeword. As both reviewers note, a valid codeword is not necessarily the transmitted
+one, and a decoder that keeps iterating may still change its decision. The final version of the paper states the guarantee in
+exactly these terms and reports the measured effect given below.
+
+\subsection{Paired Evaluation}
+We ran the evaluation that both reviewers requested. The same trained weights decode the same received words twice, once with the
+full budget of $T$ iterations and once with early exit, and both decisions are recorded for every word. Besides the BER and the FER
+of both decoders, this gives three rates per word:
+\begin{itemize}
+\item \emph{undetected}: early exit stops on a valid but wrong codeword;
+\item \emph{lost by exit}: early exit is wrong while the full budget is right;
+\item \emph{rescued by exit}: early exit is right while the full budget is wrong, that is, the decoder had reached the correct
+codeword and later moved away from it.
+\end{itemize}
+
+Fig.~\ref{fig:exit} shows all 51 operating points (17 trained decoders, three codes, 4~dB to 6~dB, at least $10^5$ words
+each), and Table~\ref{tab:paired} lists the main decoders of the paper. The complete results are in
+Tables~\ref{tab:pairedP64}--\ref{tab:pairedP128} of the Appendix. The findings are as follows.
+\begin{itemize}
+\item Early exit increased the FER at none of the 51 points. It lowered the FER by up to 28\%.
+\item \lnber{} with early exit is equal to or higher than with the full budget at every point.
+\item The two decoders disagree on 0.002\% to 1.7\% of the words (median 0.15\%).
+\item Undetected errors amount to at most 2.8\% of the frame errors of the full-budget decoder.
+\item A word that the full budget decodes correctly is lost by early exit at only 4 of the 51 points, each time at
+a rate of $10^{-5}$ per word.
+\item Early exit rescues more words than it loses at every point.
+\end{itemize}
+Early exit therefore does not trade accuracy for speed in these decoders. It helps slightly, because a decoder that has reached a
+valid codeword and keeps iterating occasionally leaves it. The paired test uses a fresh test set that is independent of the test at
+the end of training used in Section~\ref{sec:base}, so its values can differ from those of the paper by about $\pm 0.15$, which is the
+statistical precision at 100 to 200 frame errors.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.86\textwidth]{fig2_early_exit_paired.pdf}
+\caption{Paired evaluation of early exit against full-budget decoding with the same weights and the same received words
+(51 operating points, three codes, 4~dB to 6~dB). (a) FER of the two decoders; every point lies on or below the diagonal.
+(b) Relative change in FER caused by early exit.}
+\label{fig:exit}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Paired Evaluation of Early Exit Against Full-Budget Decoding for the Main Decoders of the Paper}
+\label{tab:paired}
+\centering
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}llcccccccccc@{}}
+\toprule
+ & & \ebno & \multicolumn{2}{c}{\lnber} & \multicolumn{2}{c}{FER} & Avg. & Disagree & \multicolumn{3}{c}{Rate per word} \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(l){10-12}
+Code & Decoder & (dB) & Full & Exit & Full & Exit & iter. & (\%) & Undetected & Lost by exit & Rescued by exit \\
+\midrule
+Polar$(64,32)$ & R-ECCT & 4 & 5.39 & 5.41 & $1.02\!\times\!10^{-1}$ & $9.61\!\times\!10^{-2}$ & 2.17 & 0.548 & $4.48\!\times\!10^{-4}$ & 0 & $5.44\!\times\!10^{-3}$ \\
+ &  & 5 & 7.17 & 7.22 & $2.02\!\times\!10^{-2}$ & $1.82\!\times\!10^{-2}$ & 1.46 & 0.199 & $8.97\!\times\!10^{-5}$ & 0 & $1.99\!\times\!10^{-3}$ \\
+ &  & 6 & 9.50 & 9.58 & $2.39\!\times\!10^{-3}$ & $2.04\!\times\!10^{-3}$ & 1.13 & 0.035 & $1.99\!\times\!10^{-5}$ & 0 & $3.49\!\times\!10^{-4}$ \\
+ & R-EEC & 4 & 5.47 & 5.49 & $8.20\!\times\!10^{-2}$ & $7.84\!\times\!10^{-2}$ & 2.40 & 0.375 & $7.87\!\times\!10^{-4}$ & 0 & $3.63\!\times\!10^{-3}$ \\
+ &  & 5 & 7.31 & 7.33 & $1.46\!\times\!10^{-2}$ & $1.36\!\times\!10^{-2}$ & 1.56 & 0.102 & $1.79\!\times\!10^{-4}$ & 0 & $9.87\!\times\!10^{-4}$ \\
+ &  & 6 & 9.60 & 9.66 & $1.45\!\times\!10^{-3}$ & $1.28\!\times\!10^{-3}$ & 1.16 & 0.016 & $1.99\!\times\!10^{-5}$ & 0 & $1.59\!\times\!10^{-4}$ \\
+\midrule
+BCH$(63,51)$ & R-ECCT & 4 & 5.20 & 5.20 & $1.07\!\times\!10^{-1}$ & $1.06\!\times\!10^{-1}$ & 1.71 & 0.061 & $2.75\!\times\!10^{-3}$ & 0 & $5.28\!\times\!10^{-4}$ \\
+ &  & 5 & 7.16 & 7.16 & $1.69\!\times\!10^{-2}$ & $1.67\!\times\!10^{-2}$ & 1.16 & 0.023 & $3.19\!\times\!10^{-4}$ & $9.96\!\times\!10^{-6}$ & $2.09\!\times\!10^{-4}$ \\
+ &  & 6 & 10.00 & 10.00 & $1.20\!\times\!10^{-3}$ & $1.18\!\times\!10^{-3}$ & 1.02 & 0.002 & 0 & 0 & $1.99\!\times\!10^{-5}$ \\
+ & R-EEC & 4 & 5.16 & 5.16 & $1.12\!\times\!10^{-1}$ & $1.12\!\times\!10^{-1}$ & 1.93 & 0.098 & $3.15\!\times\!10^{-3}$ & $9.96\!\times\!10^{-6}$ & $7.77\!\times\!10^{-4}$ \\
+ &  & 5 & 7.07 & 7.08 & $1.84\!\times\!10^{-2}$ & $1.82\!\times\!10^{-2}$ & 1.23 & 0.021 & $4.38\!\times\!10^{-4}$ & 0 & $1.89\!\times\!10^{-4}$ \\
+ &  & 6 & 9.73 & 9.74 & $1.42\!\times\!10^{-3}$ & $1.38\!\times\!10^{-3}$ & 1.03 & 0.003 & $3.99\!\times\!10^{-5}$ & 0 & $2.99\!\times\!10^{-5}$ \\
+\midrule
+Polar$(128,64)$ & R-ECCT & 4 & 5.02 & 5.03 & $2.36\!\times\!10^{-1}$ & $2.24\!\times\!10^{-1}$ & 3.23 & 1.228 & $9.96\!\times\!10^{-6}$ & 0 & $1.23\!\times\!10^{-2}$ \\
+ &  & 5 & 7.13 & 7.19 & $4.85\!\times\!10^{-2}$ & $4.28\!\times\!10^{-2}$ & 2.06 & 0.575 & $9.96\!\times\!10^{-6}$ & 0 & $5.75\!\times\!10^{-3}$ \\
+ &  & 6 & 9.82 & 10.04 & $5.03\!\times\!10^{-3}$ & $3.74\!\times\!10^{-3}$ & 1.35 & 0.130 & 0 & 0 & $1.30\!\times\!10^{-3}$ \\
+ & R-EEC & 4 & 4.81 & 4.82 & $2.82\!\times\!10^{-1}$ & $2.65\!\times\!10^{-1}$ & 4.01 & 1.686 & $4.98\!\times\!10^{-5}$ & 0 & $1.68\!\times\!10^{-2}$ \\
+ &  & 5 & 6.76 & 6.83 & $6.81\!\times\!10^{-2}$ & $5.91\!\times\!10^{-2}$ & 2.56 & 0.900 & $9.96\!\times\!10^{-6}$ & 0 & $8.98\!\times\!10^{-3}$ \\
+ &  & 6 & 9.20 & 9.41 & $8.65\!\times\!10^{-3}$ & $6.46\!\times\!10^{-3}$ & 1.58 & 0.219 & 0 & 0 & $2.19\!\times\!10^{-3}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% =====================================================================================================================
+\section{Latency, FLOPs, and the Cost of the Syndrome Check}
+\label{sec:speed}
+\emph{This section answers points 9F30-2 and 8977-2.}
+
+\subsection{Measured Wall-Clock Time}
+Reviewer 8977 anticipated that stopping individual words inside a GPU batch may not save time, and the measurement confirms it:
+if the batch keeps running until its slowest word exits, the speedup is 1.0\x. We therefore added \emph{batch compaction} to the
+early-exit loop. After every iteration, the words that pass the syndrome check are removed from the active batch, so later
+iterations run on fewer words. Batch compaction is now part of the algorithm.
+
+Fig.~\ref{fig:speed} and Table~\ref{tab:speed} report the speedup of early exit over the full budget, without and with compaction,
+as the median of 20 timed runs after three warm-up runs. The complete results for all trained decoders are in
+Tables~\ref{tab:speedP64}--\ref{tab:speedP128} of the Appendix.
+\begin{itemize}
+\item With compaction, the measured speedup approaches the iteration bound $T/\bar{t}$, where $\bar{t}$ is the average number of
+iterations, at large batches: 4.8\x{} of 5.2\x{} for R-EEC on Polar$(64,32)$ at 6~dB, 5.1\x{} of 5.8\x{} on
+BCH$(63,51)$, and 3.7\x{} of 3.8\x{} on Polar$(128,64)$.
+\item Without compaction, the speedup stays between 0.98\x{} and 1.00\x{} for batches of 8192 words or more.
+\item The gain is a throughput gain. For batches of a few hundred words, the bookkeeping at every iteration outweighs the saving,
+and the final version says so.
+\end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig3_speedup_vs_batch.pdf}
+\caption{Measured speedup of early exit over the full budget for R-EEC on one A100 GPU, with and without batch compaction, as a
+function of the batch size. The dotted line is the iteration bound $T/\bar{t}$.}
+\label{fig:speed}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Measured Speedup of Early Exit Over the Full Budget, Without / With Batch Compaction}
+\label{tab:speed}
+\centering
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+ & & \ebno & Avg. & Bound & \multicolumn{4}{c}{Speedup without / with compaction at batch size} \\
+\cmidrule(l){6-9}
+Code & Decoder & (dB) & iter. $\bar{t}$ & $T/\bar{t}$ & 256 & 1024 & 8192 & 32\,768 \\
+\midrule
+Polar$(64,32)$ & R-ECCT & 4 & 2.17 & 2.3 & 0.89 / 1.32 & 0.97 / 2.01 & 0.99 / 2.27 & n/a \\
+ &  & 5 & 1.46 & 3.4 & 0.89 / 1.39 & 0.97 / 2.62 & 0.99 / 3.33 & n/a \\
+ &  & 6 & 1.13 & 4.4 & 0.89 / 1.39 & 0.97 / 2.93 & 0.99 / 4.22 & n/a \\
+ & R-EEC & 4 & 2.40 & 2.5 & 0.81 / 0.70 & 0.87 / 1.19 & 0.98 / 2.34 & 0.99 / 2.43 \\
+ &  & 5 & 1.56 & 3.8 & 0.80 / 0.69 & 0.87 / 1.22 & 0.98 / 3.29 & 0.99 / 3.71 \\
+ &  & 6 & 1.16 & 5.2 & 0.80 / 0.71 & 0.86 / 1.22 & 0.98 / 3.92 & 0.99 / 4.83 \\
+\midrule
+BCH$(63,51)$ & R-ECCT & 4 & 1.71 & 2.9 & 0.86 / 1.14 & 0.96 / 2.28 & 0.99 / 2.83 & 1.00 / 2.89 \\
+ &  & 5 & 1.16 & 4.3 & 0.86 / 1.15 & 0.96 / 2.59 & 1.00 / 4.10 & 1.00 / 4.24 \\
+ &  & 6 & 1.02 & 4.9 & 1.43 / 1.87 & 0.96 / 2.62 & 0.99 / 4.47 & 1.00 / 4.81 \\
+ & R-EEC & 4 & 1.93 & 3.1 & 0.80 / 0.68 & 0.83 / 1.07 & 0.98 / 2.73 & 0.99 / 2.99 \\
+ &  & 5 & 1.23 & 4.9 & 0.80 / 0.69 & 0.83 / 1.07 & 0.98 / 3.60 & 0.99 / 4.57 \\
+ &  & 6 & 1.03 & 5.8 & 1.59 / 1.46 & 0.83 / 1.10 & 0.98 / 3.68 & 0.99 / 5.14 \\
+\midrule
+Polar$(128,64)$ & R-ECCT & 4 & 3.23 & 1.5 & 0.96 / 1.40 & 0.99 / 1.52 & 1.00 / 1.54 & n/a \\
+ &  & 5 & 2.06 & 2.4 & 0.97 / 2.06 & 0.99 / 2.28 & 1.00 / 2.40 & n/a \\
+ &  & 6 & 1.35 & 3.7 & 0.97 / 2.58 & 0.99 / 3.38 & 1.00 / 3.65 & n/a \\
+ & R-EEC & 4 & 4.01 & 1.5 & 0.75 / 0.76 & 0.94 / 1.28 & 0.99 / 1.44 & 1.00 / 1.48 \\
+ &  & 5 & 2.56 & 2.3 & 0.75 / 0.77 & 0.94 / 1.66 & 0.99 / 2.24 & 1.00 / 2.32 \\
+ &  & 6 & 1.58 & 3.8 & 0.75 / 0.77 & 0.94 / 1.95 & 0.99 / 3.48 & 1.00 / 3.72 \\
+\bottomrule
+\multicolumn{9}{@{}l}{\footnotesize n/a: the batch does not fit in 40~GB, because the attention map of the ECCT block grows with the batch size times $(2n-k)^2$.}
+\end{tabular}
+\end{table*}
+
+\subsection{Complete FLOP Accounting}
+Table~\ref{tab:mod} gives the number of multiply-accumulate (MAC) operations per iteration and per word for every module of R-EEC,
+and Fig.~\ref{fig:flops} and Table~\ref{tab:flops} give the FLOPs per decoded word for every decoder. One MAC operation counts as two
+FLOPs, and the FLOPs under early exit are the FLOPs per iteration times the measured average number of iterations.
+
+\begin{table}[!t]
+\caption{MAC Operations per Iteration and per Word for R-EEC on Polar$(64,32)$ With $d=32$}
+\label{tab:mod}
+\centering
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Module & MAC operations & Share (\%) \\
+\midrule
+Tied EEC pair-block & 1\,142\,784 & 77.84 \\
+Gated merge (both streams) & 294\,912 & 20.09 \\
+Readout & 26\,624 & 1.81 \\
+Embedding & 3\,072 & 0.21 \\
+Syndrome check and hard decision & 640 & 0.04 \\
+\midrule
+Total & 1\,468\,032 & 100.00 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig4_flops_per_word.pdf}
+\caption{FLOPs per decoded word. For the recurrent decoders, the open marker is the full budget, the light marker is early exit at
+4~dB, and the filled marker is early exit at 6~dB. Circles: R-ECCT. Squares: R-EEC. Triangles and diamonds: single-pass
+six-layer ECCT and non-recurrent EEC decoders.}
+\label{fig:flops}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{FLOPs per Decoded Word for the Full Budget and for Early Exit (Lowest Value per Code and Column in Bold)}
+\label{tab:flops}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+ & & MAC per iter. & Syndrome & FLOPs, full & \multicolumn{2}{c}{Early exit at 4~dB} & \multicolumn{2}{c}{Early exit at 6~dB} \\
+\cmidrule(lr){6-7}\cmidrule(l){8-9}
+Code & Decoder & ($\times 10^6$) & check (\%) & budget ($\times 10^6$) & Avg. iter. & FLOPs ($\times 10^6$) & Avg. iter. & FLOPs ($\times 10^6$) \\
+\midrule
+Polar$(64,32)$ & EEC, $N{=}6$, $T{=}1$ (untied) & 7.18 & 0.009 & \textbf{14.4} & 1.00 & 14.4 & 1.00 & 14.4 \\
+ & R-ECCT & 3.37 & 0.019 & 33.7 & 2.17 & 14.6 & 1.13 & 7.6 \\
+ & R-EEC & 1.47 & 0.044 & 17.6 & 2.40 & \textbf{7.1} & 1.16 & \textbf{3.4} \\
+\midrule
+BCH$(63,51)$ & ECCT, $N{=}6$, $T{=}1$ & 7.42 & 0.005 & 14.8 & 1.00 & 14.8 & 1.00 & 14.8 \\
+ & EEC, $N{=}6$, $T{=}1$ (untied) & 5.56 & 0.007 & \textbf{11.1} & 1.00 & 11.1 & 1.00 & 11.1 \\
+ & R-ECCT & 2.63 & 0.015 & 26.3 & 1.71 & 9.0 & 1.02 & 5.4 \\
+ & R-EEC & 1.14 & 0.035 & 13.6 & 1.93 & \textbf{4.4} & 1.03 & \textbf{2.3} \\
+\midrule
+Polar$(128,64)$ & ECCT, $N{=}6$, $T{=}1$ & 22.62 & 0.008 & 45.2 & 1.00 & 45.2 & 1.00 & 45.2 \\
+ & EEC, $N{=}6$, $T{=}1$ (untied) & 14.63 & 0.013 & \textbf{29.3} & 1.00 & 29.3 & 1.00 & 29.3 \\
+ & R-ECCT & 7.96 & 0.024 & 79.6 & 3.23 & 51.3 & 1.35 & 21.4 \\
+ & R-EEC & 3.00 & 0.064 & 36.0 & 4.01 & \textbf{24.1} & 1.58 & \textbf{9.5} \\
+\bottomrule
+\multicolumn{9}{@{}l}{\footnotesize The six-layer ECCT for Polar$(64,32)$ was trained on a different cluster and is not evaluated here.}
+\end{tabular}
+\end{table*}
+
+\subsection{Scaling of the Syndrome Check}
+The check computes $\mathbf{H}\hat{\mathbf{x}}$ over the binary field, which costs $\mathrm{nnz}(\mathbf{H})$ operations per
+iteration, plus $n$ operations for the hard decision, where $\mathrm{nnz}(\mathbf{H})$ is the number of nonzero entries of the
+parity-check matrix $\mathbf{H}$. Table~\ref{tab:syn} shows that the check is below 0.07\% of one iteration for all three codes.
+
+Reviewer 9F30 asks how this scales for long codes and dense parity-check matrices. The share of the check stays bounded in both
+cases, because the decoder block already applies $\mathbf{H}$ to $d$-dimensional features in every update. One EEC pair-block
+spends $2\,\mathrm{nnz}(\mathbf{H})\,d$ MAC operations on its two parity-check projections, and the ECCT block spends more on its
+masked attention map. The check, at $\mathrm{nnz}(\mathbf{H})+n$ operations, is therefore always below about $1/(2d)=1.6\%$ of the
+block for $d=32$, whatever the density of $\mathbf{H}$ or the code length, and far below that in practice because the linear
+layers dominate.
+
+\begin{table}[!t]
+\caption{Cost of the Syndrome Check per Iteration and Its Share of One Decoder Iteration}
+\label{tab:syn}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & & & & Check & \multicolumn{2}{c}{Share (\%)} \\
+\cmidrule(l){6-7}
+Code & $n$ & $n{-}k$ & $\mathrm{nnz}(\mathbf{H})$ & (operations) & R-ECCT & R-EEC \\
+\midrule
+Polar$(64,32)$ & 64 & 32 & 576 & 640 & 0.019 & 0.044 \\
+BCH$(63,51)$ & 63 & 12 & 336 & 399 & 0.015 & 0.035 \\
+Polar$(128,64)$ & 128 & 64 & 1792 & 1920 & 0.024 & 0.064 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================================================================
+\section{Dimensions, Parameter Counts, and the Initial State}
+\label{sec:dims}
+\emph{This section answers points 9F30-3 and 8977-4.}
+
+\subsection{Degree Normalization in Eq.~(4)}
+The implementation divides each row of $\mathbf{H}$ by the degree of its check node and each row of $\mathbf{H}^{\mathsf T}$ by
+the degree of its variable node, so that every node averages over its neighbors:
+\begin{align}
+\tilde{\mathbf{H}} &= \mathbf{D}_c^{-1}\mathbf{H} \in \mathbb{R}^{(n-k)\times n}, \label{eq:hc}\\
+\tilde{\mathbf{H}}_{v} &= \mathbf{D}_v^{-1}\mathbf{H}^{\mathsf T} \in \mathbb{R}^{n\times(n-k)}, \label{eq:hv}
+\end{align}
+where $\mathbf{D}_c \in \mathbb{R}^{(n-k)\times(n-k)}$ and $\mathbf{D}_v \in \mathbb{R}^{n\times n}$ are the diagonal matrices
+of the check-node and variable-node degrees. The printed
+Eq.~(4) of the paper has the two factors of \eqref{eq:hv} in the wrong order, which is a typographical error. The code
+(file \texttt{X\_Model.py}, buffers \texttt{H\_proj} and \texttt{Ht\_proj}) implements \eqref{eq:hc} and \eqref{eq:hv}, and the final
+version prints them.
+
+\subsection{Key Update in Eq.~(2)}
+The key of head $i$ is $\mathbf{K}^i \in \mathbb{R}^{L_{\mathrm{src}}\times d/h}$, where $L_{\mathrm{src}}$ is the length of the
+source stream. The projector $\mathbf{P}$ depends on the direction of the update:
+\begin{equation}
+\mathbf{P} =
+\begin{cases}
+\tilde{\mathbf{H}}_{v} \in \mathbb{R}^{n\times(n-k)}, & \text{syndrome to magnitude},\\[2pt]
+\tilde{\mathbf{H}} \in \mathbb{R}^{(n-k)\times n}, & \text{magnitude to syndrome},
+\end{cases}
+\end{equation}
+with $L_{\mathrm{src}}=n-k$ in the first case and $L_{\mathrm{src}}=n$ in the second.
+The projected key $\mathbf{K}_P^i=\mathbf{P}\mathbf{K}^i$ therefore always has the length of the target stream. The final version
+states $\mathbf{P}$ for each direction.
+
+\subsection{Parameter Counts}
+The rows labeled ``ECCT, $N$, $T{=}1$'' in the paper are our architecture run for one iteration, so they include the merge and the
+learned initial state, exactly like the recurrent rows. This is why the counts coincide. Table~\ref{tab:par} shows that the
+difference to the original ECCT, which has neither a merge nor an initial state, is 3168 parameters at $d=32$. The original ECCT is
+now reported as a separate baseline in Section~\ref{sec:base}.
+
+\begin{table}[!t]
+\caption{Number of Parameters of the Original ECCT and of Our Architecture}
+\label{tab:par}
+\centering
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{$N=2$} & \multicolumn{2}{c}{$N=6$} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Code & Original & Ours & Original & Ours & Difference \\
+\midrule
+Polar$(64,32)$ & 34\,849 & 38\,017 & 85\,665 & 88\,833 & 3168 \\
+BCH$(63,51)$ & 32\,757 & 35\,925 & 83\,573 & 86\,741 & 3168 \\
+Polar$(128,64)$ & 56\,417 & 59\,585 & 107\,233 & 110\,401 & 3168 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Initial State}
+The initial state $\mathbf{s}^{\star}$ is a learned parameter. It is initialized to zero and trained with the rest of the model. At
+$T=1$ it enters the merge once and acts as a learned offset that is gated by the evidence. Section~3.2 of the final version defines
+it once in these terms.
+
+% =====================================================================================================================
+\section{Baselines: Original ECCT and a Non-Recurrent EEC Decoder}
+\label{sec:base}
+\emph{This section answers points 9F30-4 and 8977-3.}
+
+Two baselines were added, both trained under our protocol.
+\begin{itemize}
+\item \emph{Original ECCT} \cite{ecct2022} with $N=2$ and $N=6$ layers, trained with the code of its authors without changes.
+\item \emph{Non-recurrent EEC decoder} with $N=6$ and $T=1$. This is the decoder in the style of the Efficient Message-Passing
+Transformer (EfficientMPT) \cite{efficientmpt2026} that Reviewer 8977 asks for. It uses the same EEC block as R-EEC, with six untied
+blocks and no recurrence, so that the only difference to R-EEC is the recurrence itself.
+\end{itemize}
+The published results of the Cross-Attention Message-Passing Transformer (CrossMPT) \cite{crossmpt2025} and of EfficientMPT use
+$d=128$ and $N=6$, which is about $1.09\times 10^6$ parameters and roughly 30 times the size of our models. The published numbers
+are therefore not comparable at our model size, and the decoder built from the same block is the controlled comparison.
+
+\subsection{Accuracy}
+Fig.~\ref{fig:acc} and Table~\ref{tab:base} report \lnber{} from the test at the end of each training run, which is the protocol
+of the tables of the paper.
+\begin{itemize}
+\item Both recurrent decoders exceed the original six-layer ECCT on all three codes at 6~dB, with 34\% to 56\% of its parameters.
+\item R-ECCT also exceeds the non-recurrent EEC decoder on BCH$(63,51)$ and Polar$(128,64)$, with 24\% and 39\% of its parameters.
+\item On the two Polar codes, the non-recurrent EEC decoder is more accurate than R-EEC. It uses 4.5 times the parameters and, at
+6~dB, 2.8 to 3.6 times the decoding time of R-EEC (Section~\ref{sec:time}).
+\end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig1_accuracy_vs_size.pdf}
+\caption{Accuracy at 6~dB against the number of parameters. Both recurrent decoders exceed the original six-layer ECCT with 34\% to
+56\% of its parameters.}
+\label{fig:acc}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{\lnber{} of the Baselines and of the Proposed Decoders at the End of Training, With the Number of Parameters in Thousands (Best Value per Column in Bold)}
+\label{tab:base}
+\centering
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}lcccccccccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{Polar$(64,32)$} & \multicolumn{4}{c}{BCH$(63,51)$} & \multicolumn{4}{c}{Polar$(128,64)$} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}\cmidrule(l){10-13}
+Decoder & Param. & 4~dB & 5~dB & 6~dB & Param. & 4~dB & 5~dB & 6~dB & Param. & 4~dB & 5~dB & 6~dB \\
+\midrule
+Original ECCT, $N{=}2$ & 34.8 & 4.05 & 5.15 & 6.62 & 32.8 & 4.52 & 5.93 & 7.90 & 56.4 & 3.55 & 4.63 & 6.11 \\
+Original ECCT, $N{=}6$ & 85.7 & 5.20 & 6.92 & 9.12 & 83.6 & 5.12 & 7.02 & 9.81 & 107.2 & 4.65 & 6.54 & 8.92 \\
+Non-recurrent EEC, $N{=}6$, $T{=}1$ & 150.1 & \textbf{5.61} & \textbf{7.60} & \textbf{10.26} & 149.4 & 5.15 & 7.09 & 9.78 & 153.2 & 4.99 & 7.16 & 9.93 \\
+\midrule
+R-ECCT, $N{=}2$, $T{=}5$ (proposed) & 38.0 & 5.43 & 7.25 & 9.70 & 35.9 & \textbf{5.20} & \textbf{7.13} & \textbf{10.00} & 59.6 & \textbf{5.03} & \textbf{7.21} & \textbf{10.02} \\
+R-EEC, $N{=}1$, $T{=}6$ (proposed) & 33.0 & 5.47 & 7.35 & 9.63 & 32.3 & 5.17 & 7.07 & 9.83 & 36.1 & 4.83 & 6.82 & 9.40 \\
+R-EEC, mean of three further seeds & 33.0 & 5.46 & 7.32 & 9.77 &  &  &  &  &  &  &  &  \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Decoding Time Against Single-Pass Decoders}
+\label{sec:time}
+Fig.~\ref{fig:time} and Table~\ref{tab:time} compare the decoding time of the recurrent decoders, with early exit and batch
+compaction, against the single-pass decoders.
+\begin{itemize}
+\item At 6~dB and a batch of 32\,768 words, R-EEC with early exit decodes 3.6\x{} faster than the non-recurrent EEC
+decoder on Polar$(64,32)$, 3.9\x{} faster on BCH$(63,51)$, and 2.8\x{} faster on Polar$(128,64)$.
+\item At 6~dB, R-ECCT with early exit is 2.5\x{} faster than the six-layer ECCT on BCH$(63,51)$ (batch of 8192
+words) and 2.0\x{} faster on Polar$(128,64)$ (batch of 1024 words), and it is more accurate.
+\item At 4~dB the words need more iterations, so the advantage is smaller.
+\end{itemize}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig5_time_vs_single_pass.pdf}
+\caption{Decoding time per batch at 6~dB on one A100 GPU. The recurrent decoders use early exit with batch compaction, and the
+single-pass decoders run once.}
+\label{fig:time}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Decoding Time per Batch in Milliseconds (Lowest Time and Highest \lnber{} per Code in Bold)}
+\label{tab:time}
+\centering
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+ & & Param. & \lnber & \multicolumn{3}{c}{Time at 4~dB for batch size} & \multicolumn{3}{c}{Time at 6~dB for batch size} \\
+\cmidrule(lr){5-7}\cmidrule(l){8-10}
+Code & Decoder & ($10^3$) & at 6~dB$^{\mathrm{a}}$ & 1024 & 8192 & 32\,768 & 1024 & 8192 & 32\,768 \\
+\midrule
+Polar$(64,32)$ & EEC, $N{=}6$, $T{=}1$ (untied) & 150.1 & \textbf{10.04} & \textbf{12.5} & 99.4 & 394.2 & \textbf{12.5} & 99.5 & 394.3 \\
+ & R-ECCT & 38.0 & 9.58 & 29.6 & 206.8 & n/a & 20.3 & 111.5 & n/a \\
+ & R-EEC & 33.0 & 9.66 & 14.0 & \textbf{56.6} & \textbf{215.3} & 13.6 & \textbf{33.8} & \textbf{108.1} \\
+\midrule
+BCH$(63,51)$ & ECCT, $N{=}6$, $T{=}1$ & 86.7 & 9.51 & 25.8 & 202.8 & n/a & 25.8 & 202.8 & n/a \\
+ & EEC, $N{=}6$, $T{=}1$ (untied) & 149.4 & 9.88 & \textbf{10.3} & 77.7 & 308.5 & \textbf{10.3} & 77.7 & 308.4 \\
+ & R-ECCT & 35.9 & \textbf{10.00} & 19.7 & 126.6 & 492.7 & 17.1 & 80.0 & 296.4 \\
+ & R-EEC & 32.3 & 9.74 & 13.2 & \textbf{37.8} & \textbf{137.0} & 12.9 & \textbf{28.0} & \textbf{79.7} \\
+\midrule
+Polar$(128,64)$ & ECCT, $N{=}6$, $T{=}1$ & 110.4 & 8.76 & 107.9 & n/a & n/a & 107.9 & n/a & n/a \\
+ & EEC, $N{=}6$, $T{=}1$ (untied) & 153.2 & 9.96 & \textbf{25.0} & 198.9 & 791.8 & 25.0 & 198.9 & 791.7 \\
+ & R-ECCT & 59.6 & \textbf{10.04} & 122.7 & 961.0 & n/a & 55.1 & 404.2 & n/a \\
+ & R-EEC & 36.1 & 9.41 & 26.1 & \textbf{183.4} & \textbf{708.7} & \textbf{17.1} & \textbf{76.0} & \textbf{282.1} \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{0.78\textwidth}{\footnotesize $^{\mathrm{a}}$Early-exit result of the paired test of Section~\ref{sec:exit}. n/a: the batch does not
+fit in 40~GB. The six-layer ECCT for Polar$(64,32)$ was trained on a different cluster and is not timed here.}
+\end{table*}
+
+% =====================================================================================================================
+\section{Ablations: Weight Tying, Re-Injection, Gate, and Deep Supervision}
+\label{sec:abl}
+\emph{This section answers points 9F30-4 and 8977-3.}
+
+Four variants of R-EEC with $N=1$ and $T=6$ were trained on Polar$(64,32)$ for 1000 epochs each.
+\begin{itemize}
+\item \emph{Proposed}: the evidence is re-injected at every iteration through the gated merge, and the loss is applied to every
+iterate (deep supervision).
+\item \emph{Plain weight tying}: the evidence is injected only at $t=1$, and the block then iterates on its own state.
+\item \emph{Ungated re-injection}: the evidence is added at every iteration without the gate.
+\item \emph{No deep supervision}: the loss is applied to the final iterate only.
+\end{itemize}
+Fig.~\ref{fig:abl} and Table~\ref{tab:abl} give the results.
+\begin{itemize}
+\item \emph{Weight-tied iteration is the source of the accuracy.} Plain weight tying matches the proposed model (9.75 against
+9.77) and uses only $26.7\times 10^3$ of the $33.0\times 10^3$ parameters. The method is therefore simpler than presented:
+one transformer block, iterated.
+\item \emph{The gate matters when the evidence is re-injected.} Re-injection without the gate loses 0.24 at 6~dB.
+\item \emph{Deep supervision is what makes early exit effective.} It does not change the BER of the final iterate, but without it
+the words need 2.02 instead of 1.16 iterations at 6~dB, and the measured speedup drops from 4.8\x{} to 2.9\x.
+\end{itemize}
+The final version presents weight-tied iteration, deep supervision, and compacted syndrome-gated exit as the contributions and
+reports the gate as an ablated design choice.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{fig6_ablations.pdf}
+\caption{Ablations of R-EEC on Polar$(64,32)$. (a) Average number of iterations used by early exit. (b) Measured speedup of early
+exit at 6~dB for a batch of 32\,768 words.}
+\label{fig:abl}
+\end{figure*}
+
+\begin{table*}[!t]
+\caption{Ablations of R-EEC ($N=1$, $T=6$) on Polar$(64,32)$ (Best Value per Column in Bold)}
+\label{tab:abl}
+\centering
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+ & Param. used & \multicolumn{3}{c}{\lnber{} at end of training} & \lnber{} exit & \multicolumn{2}{c}{Avg. iterations} & \multicolumn{2}{c}{Speedup$^{\mathrm{b}}$} \\
+\cmidrule(lr){3-5}\cmidrule(lr){7-8}\cmidrule(l){9-10}
+Variant & ($10^3$) & 4~dB & 5~dB & 6~dB & at 6~dB & 4~dB & 6~dB & 4~dB & 6~dB \\
+\midrule
+Proposed (gated re-injection, deep supervision)$^{\mathrm{a}}$ & 33.0 & 5.46 & 7.32 & \textbf{9.77} & \textbf{9.66} & 2.40 & 1.16 & 2.43 & 4.83 \\
+Plain weight tying (evidence injected at $t{=}1$ only) & 26.7 & \textbf{5.48} & \textbf{7.33} & 9.75 & 9.57 & \textbf{2.36} & \textbf{1.14} & \textbf{2.47} & \textbf{4.90} \\
+Ungated re-injection & 28.8 & 5.40 & 7.24 & 9.53 & 9.46 & 2.51 & 1.19 & 2.31 & 4.72 \\
+No deep supervision & 33.0 & 5.47 & 7.32 & 9.75 & 9.61 & 3.48 & 2.02 & 1.68 & 2.86 \\
+\bottomrule
+\end{tabular}
+
+\vspace{2pt}
+\parbox{0.86\textwidth}{\footnotesize $^{\mathrm{a}}$End-of-training values are the mean of three seeds; early-exit values are for one of these
+seeds. $^{\mathrm{b}}$Early exit with compaction over the full budget, batch of 32\,768 words.}
+\end{table*}
+
+% =====================================================================================================================
+\section{Relation to Recurrent Neural Belief-Propagation Decoders}
+\label{sec:bp}
+\emph{This section answers point 9F30-4.}
+
+The recurrent neural belief-propagation (BP) decoders of Nachmani \emph{et al.} \cite{nachmani2016,nachmani2018} tie the learned
+weights of the message passing on the Tanner graph across iterations and train with a loss over several iterations. Weight sharing
+across decoding iterations and training with a loss on several iterates therefore have this precedent, and the final version
+credits it explicitly in the background section. Our work applies the same two principles to a different class of models and
+measures what follows. Table~\ref{tab:bp} summarizes the relation.
+
+\begin{table}[!t]
+\caption{Relation to Recurrent Neural BP Decoders}
+\label{tab:bp}
+\centering
+\begin{tabular}{@{}p{1.35cm}p{2.9cm}p{3.7cm}@{}}
+\toprule
+ & Recurrent neural BP \cite{nachmani2016,nachmani2018} & This work \\
+\midrule
+Iterated unit & One BP iteration with learned edge weights & One transformer block (masked self-attention of ECCT or EEC attention) \\
+Input & Channel log-likelihood ratios & Magnitude and syndrome, which allows training on the all-zero codeword \\
+Training & Loss over several iterations & Deep supervision over all iterations \\
+Stopping & Fixed number of iterations & Syndrome-gated exit per word with batch compaction \\
+Reported & & Paired BER and FER for early exit and full budget, wall-clock time, FLOPs per module \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================================================================
+\section{Changes in the Final Version of the Paper}
+\label{sec:changes}
+\begin{enumerate}
+\item Section~3.3 states the two exact properties of early exit and reports the paired BER and FER (Section~\ref{sec:exit}).
+\item The abstract, the contributions, and the conclusion quote measured speedups and FLOPs instead of a ratio of iteration
+counts, and Algorithm~1 includes batch compaction (Section~\ref{sec:speed}).
+\item Eq.~(2) and Eq.~(4) are corrected and given with dimensions, and the parameter counts and the initial state are explained
+(Section~\ref{sec:dims}).
+\item A table of baselines adds the original ECCT and the non-recurrent EEC decoder (Section~\ref{sec:base}).
+\item A table of ablations reports plain weight tying, ungated re-injection, and no deep supervision, and the contributions are
+restated accordingly (Section~\ref{sec:abl}).
+\item The background section credits the recurrent neural BP decoders of Nachmani \emph{et al.} (Section~\ref{sec:bp}).
+\item The entry for R-ECCT on Polar$(128,64)$ is updated to the completed run of 1000 epochs (10.02 at 6~dB).
+\end{enumerate}
+
+% =====================================================================================================================
+\appendix[Complete Results]
+Tables~\ref{tab:pairedP64}--\ref{tab:pairedP128} list all 51 operating points of the paired evaluation, and
+Tables~\ref{tab:speedP64}--\ref{tab:speedP128} list the measured speedups for all trained decoders. ``Soft feedback'' denotes the
+decision-feedback variant that the paper reports as an ablation. The ``epoch-600 run'' is an earlier training run of R-ECCT on
+Polar$(128,64)$ that stopped at epoch 600 because of a time limit. FLOP reduction is the ratio of the full-budget FLOPs to the
+expected FLOPs with early exit.
+
+\newcommand{\pairedhead}{%
+\toprule
+ & & \ebno & \multicolumn{2}{c}{\lnber} & \multicolumn{2}{c}{FER} & Avg. & Disagree & \multicolumn{3}{c}{Rate per word} & FLOP \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){10-12}
+Decoder & Seed & (dB) & Full & Exit & Full & Exit & iter. & (\%) & Undetected & Lost by exit & Rescued by exit & reduction \\
+\midrule}
+\newcommand{\speedhead}{%
+\toprule
+ & & \ebno & Avg. & Bound & \multicolumn{4}{c}{Speedup without / with compaction at batch size} \\
+\cmidrule(l){6-9}
+Decoder & Seed & (dB) & iter. $\bar{t}$ & $T/\bar{t}$ & 256 & 1024 & 8192 & 32\,768 \\
+\midrule}
+
+\begin{table*}[!p]
+\caption{Paired Evaluation of Early Exit for All Decoders Trained on Polar$(64,32)$}
+\label{tab:pairedP64}
+\centering\footnotesize\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}lcccccccccccc@{}}
+\pairedhead
+R-ECCT & 1 & 4 & 5.39 & 5.41 & $1.02\!\times\!10^{-1}$ & $9.61\!\times\!10^{-2}$ & 2.17 & 0.548 & $4.48\!\times\!10^{-4}$ & 0 & $5.44\!\times\!10^{-3}$ & 2.31 \\
+ &  & 5 & 7.17 & 7.22 & $2.02\!\times\!10^{-2}$ & $1.82\!\times\!10^{-2}$ & 1.46 & 0.199 & $8.97\!\times\!10^{-5}$ & 0 & $1.99\!\times\!10^{-3}$ & 3.43 \\
+ &  & 6 & 9.50 & 9.58 & $2.39\!\times\!10^{-3}$ & $2.04\!\times\!10^{-3}$ & 1.13 & 0.035 & $1.99\!\times\!10^{-5}$ & 0 & $3.49\!\times\!10^{-4}$ & 4.42 \\
+\midrule
+R-ECCT & 3 & 4 & 5.46 & 5.48 & $9.21\!\times\!10^{-2}$ & $8.64\!\times\!10^{-2}$ & 2.11 & 0.581 & $4.88\!\times\!10^{-4}$ & 0 & $5.75\!\times\!10^{-3}$ & 2.37 \\
+ &  & 5 & 7.29 & 7.34 & $1.78\!\times\!10^{-2}$ & $1.57\!\times\!10^{-2}$ & 1.43 & 0.212 & $8.97\!\times\!10^{-5}$ & 0 & $2.12\!\times\!10^{-3}$ & 3.49 \\
+ &  & 6 & 9.64 & 9.77 & $1.97\!\times\!10^{-3}$ & $1.53\!\times\!10^{-3}$ & 1.12 & 0.044 & $1.99\!\times\!10^{-5}$ & 0 & $4.38\!\times\!10^{-4}$ & 4.46 \\
+\midrule
+R-EEC & 1 & 4 & 5.47 & 5.49 & $8.20\!\times\!10^{-2}$ & $7.84\!\times\!10^{-2}$ & 2.40 & 0.375 & $7.87\!\times\!10^{-4}$ & 0 & $3.63\!\times\!10^{-3}$ & 2.50 \\
+ &  & 5 & 7.31 & 7.33 & $1.46\!\times\!10^{-2}$ & $1.36\!\times\!10^{-2}$ & 1.56 & 0.102 & $1.79\!\times\!10^{-4}$ & 0 & $9.87\!\times\!10^{-4}$ & 3.85 \\
+ &  & 6 & 9.60 & 9.66 & $1.45\!\times\!10^{-3}$ & $1.28\!\times\!10^{-3}$ & 1.16 & 0.016 & $1.99\!\times\!10^{-5}$ & 0 & $1.59\!\times\!10^{-4}$ & 5.17 \\
+\midrule
+R-EEC & 2 & 4 & 5.45 & 5.46 & $8.63\!\times\!10^{-2}$ & $8.26\!\times\!10^{-2}$ & 2.42 & 0.384 & $7.57\!\times\!10^{-4}$ & 0 & $3.70\!\times\!10^{-3}$ & 2.48 \\
+ &  & 5 & 7.29 & 7.32 & $1.60\!\times\!10^{-2}$ & $1.48\!\times\!10^{-2}$ & 1.57 & 0.128 & $1.59\!\times\!10^{-4}$ & 0 & $1.25\!\times\!10^{-3}$ & 3.83 \\
+ &  & 6 & 9.61 & 9.65 & $1.70\!\times\!10^{-3}$ & $1.55\!\times\!10^{-3}$ & 1.16 & 0.015 & $9.96\!\times\!10^{-6}$ & 0 & $1.49\!\times\!10^{-4}$ & 5.16 \\
+\midrule
+R-EEC & 3 & 4 & 5.42 & 5.44 & $8.87\!\times\!10^{-2}$ & $8.48\!\times\!10^{-2}$ & 2.42 & 0.397 & $5.78\!\times\!10^{-4}$ & 0 & $3.86\!\times\!10^{-3}$ & 2.48 \\
+ &  & 5 & 7.24 & 7.27 & $1.60\!\times\!10^{-2}$ & $1.49\!\times\!10^{-2}$ & 1.56 & 0.113 & $1.30\!\times\!10^{-4}$ & 0 & $1.12\!\times\!10^{-3}$ & 3.85 \\
+ &  & 6 & 9.54 & 9.59 & $1.76\!\times\!10^{-3}$ & $1.50\!\times\!10^{-3}$ & 1.16 & 0.029 & $1.99\!\times\!10^{-5}$ & $9.96\!\times\!10^{-6}$ & $2.79\!\times\!10^{-4}$ & 5.17 \\
+\midrule
+R-EEC, soft feedback & 1 & 4 & 4.76 & 4.77 & $1.53\!\times\!10^{-1}$ & $1.48\!\times\!10^{-1}$ & 2.96 & 0.557 & $6.08\!\times\!10^{-4}$ & 0 & $5.40\!\times\!10^{-3}$ & 2.03 \\
+ &  & 5 & 6.26 & 6.29 & $4.18\!\times\!10^{-2}$ & $3.91\!\times\!10^{-2}$ & 1.94 & 0.269 & $1.89\!\times\!10^{-4}$ & 0 & $2.67\!\times\!10^{-3}$ & 3.09 \\
+ &  & 6 & 8.13 & 8.18 & $7.48\!\times\!10^{-3}$ & $6.76\!\times\!10^{-3}$ & 1.33 & 0.073 & $9.96\!\times\!10^{-6}$ & 0 & $7.27\!\times\!10^{-4}$ & 4.50 \\
+\midrule
+R-EEC, soft feedback & 3 & 4 & 4.98 & 5.00 & $1.25\!\times\!10^{-1}$ & $1.19\!\times\!10^{-1}$ & 2.81 & 0.563 & $5.48\!\times\!10^{-4}$ & 0 & $5.55\!\times\!10^{-3}$ & 2.13 \\
+ &  & 5 & 6.59 & 6.62 & $3.01\!\times\!10^{-2}$ & $2.80\!\times\!10^{-2}$ & 1.85 & 0.221 & $1.89\!\times\!10^{-4}$ & 0 & $2.16\!\times\!10^{-3}$ & 3.24 \\
+ &  & 6 & 8.64 & 8.71 & $4.60\!\times\!10^{-3}$ & $4.00\!\times\!10^{-3}$ & 1.31 & 0.062 & $3.99\!\times\!10^{-5}$ & 0 & $6.08\!\times\!10^{-4}$ & 4.59 \\
+\midrule
+R-EEC, plain weight tying & 42 & 4 & 5.43 & 5.44 & $8.26\!\times\!10^{-2}$ & $7.91\!\times\!10^{-2}$ & 2.36 & 0.358 & $6.38\!\times\!10^{-4}$ & 0 & $3.54\!\times\!10^{-3}$ & 2.54 \\
+ &  & 5 & 7.25 & 7.28 & $1.55\!\times\!10^{-2}$ & $1.44\!\times\!10^{-2}$ & 1.52 & 0.110 & $1.49\!\times\!10^{-4}$ & 0 & $1.09\!\times\!10^{-3}$ & 3.95 \\
+ &  & 6 & 9.49 & 9.57 & $1.85\!\times\!10^{-3}$ & $1.51\!\times\!10^{-3}$ & 1.14 & 0.036 & $1.99\!\times\!10^{-5}$ & 0 & $3.49\!\times\!10^{-4}$ & 5.24 \\
+\midrule
+R-EEC, ungated re-injection & 42 & 4 & 5.35 & 5.37 & $9.84\!\times\!10^{-2}$ & $9.37\!\times\!10^{-2}$ & 2.51 & 0.478 & $5.58\!\times\!10^{-4}$ & 0 & $4.71\!\times\!10^{-3}$ & 2.39 \\
+ &  & 5 & 7.17 & 7.20 & $1.87\!\times\!10^{-2}$ & $1.73\!\times\!10^{-2}$ & 1.62 & 0.142 & $1.40\!\times\!10^{-4}$ & 0 & $1.42\!\times\!10^{-3}$ & 3.69 \\
+ &  & 6 & 9.41 & 9.46 & $2.12\!\times\!10^{-3}$ & $1.88\!\times\!10^{-3}$ & 1.19 & 0.025 & $1.99\!\times\!10^{-5}$ & 0 & $2.39\!\times\!10^{-4}$ & 5.06 \\
+\midrule
+R-EEC, no deep supervision & 42 & 4 & 5.43 & 5.44 & $9.00\!\times\!10^{-2}$ & $8.72\!\times\!10^{-2}$ & 3.48 & 0.284 & $3.29\!\times\!10^{-4}$ & 0 & $2.82\!\times\!10^{-3}$ & 1.73 \\
+ &  & 5 & 7.23 & 7.25 & $1.74\!\times\!10^{-2}$ & $1.65\!\times\!10^{-2}$ & 2.64 & 0.091 & $6.98\!\times\!10^{-5}$ & 0 & $8.97\!\times\!10^{-4}$ & 2.28 \\
+ &  & 6 & 9.55 & 9.61 & $2.01\!\times\!10^{-3}$ & $1.78\!\times\!10^{-3}$ & 2.02 & 0.023 & $9.96\!\times\!10^{-6}$ & 0 & $2.29\!\times\!10^{-4}$ & 2.97 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!p]
+\caption{Paired Evaluation of Early Exit for All Decoders Trained on BCH$(63,51)$}
+\label{tab:pairedBCH}
+\centering\footnotesize\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}lcccccccccccc@{}}
+\pairedhead
+R-ECCT & 42 & 4 & 5.20 & 5.20 & $1.07\!\times\!10^{-1}$ & $1.06\!\times\!10^{-1}$ & 1.71 & 0.061 & $2.75\!\times\!10^{-3}$ & 0 & $5.28\!\times\!10^{-4}$ & 2.92 \\
+ &  & 5 & 7.16 & 7.16 & $1.69\!\times\!10^{-2}$ & $1.67\!\times\!10^{-2}$ & 1.16 & 0.023 & $3.19\!\times\!10^{-4}$ & $9.96\!\times\!10^{-6}$ & $2.09\!\times\!10^{-4}$ & 4.30 \\
+ &  & 6 & 10.00 & 10.00 & $1.20\!\times\!10^{-3}$ & $1.18\!\times\!10^{-3}$ & 1.02 & 0.002 & 0 & 0 & $1.99\!\times\!10^{-5}$ & 4.90 \\
+\midrule
+R-EEC & 42 & 4 & 5.16 & 5.16 & $1.12\!\times\!10^{-1}$ & $1.12\!\times\!10^{-1}$ & 1.93 & 0.098 & $3.15\!\times\!10^{-3}$ & $9.96\!\times\!10^{-6}$ & $7.77\!\times\!10^{-4}$ & 3.10 \\
+ &  & 5 & 7.07 & 7.08 & $1.84\!\times\!10^{-2}$ & $1.82\!\times\!10^{-2}$ & 1.23 & 0.021 & $4.38\!\times\!10^{-4}$ & 0 & $1.89\!\times\!10^{-4}$ & 4.87 \\
+ &  & 6 & 9.73 & 9.74 & $1.42\!\times\!10^{-3}$ & $1.38\!\times\!10^{-3}$ & 1.03 & 0.003 & $3.99\!\times\!10^{-5}$ & 0 & $2.99\!\times\!10^{-5}$ & 5.81 \\
+\midrule
+R-EEC, soft feedback & 42 & 4 & 5.00 & 5.01 & $1.35\!\times\!10^{-1}$ & $1.33\!\times\!10^{-1}$ & 2.05 & 0.266 & $2.91\!\times\!10^{-3}$ & $9.96\!\times\!10^{-6}$ & $2.24\!\times\!10^{-3}$ & 2.92 \\
+ &  & 5 & 6.79 & 6.80 & $2.52\!\times\!10^{-2}$ & $2.46\!\times\!10^{-2}$ & 1.29 & 0.076 & $5.68\!\times\!10^{-4}$ & 0 & $5.88\!\times\!10^{-4}$ & 4.64 \\
+ &  & 6 & 9.33 & 9.36 & $2.17\!\times\!10^{-3}$ & $2.05\!\times\!10^{-3}$ & 1.05 & 0.013 & $5.98\!\times\!10^{-5}$ & 0 & $1.20\!\times\!10^{-4}$ & 5.71 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!p]
+\caption{Paired Evaluation of Early Exit for All Decoders Trained on Polar$(128,64)$}
+\label{tab:pairedP128}
+\centering\footnotesize\setlength{\tabcolsep}{2.3pt}
+\begin{tabular}{@{}lcccccccccccc@{}}
+\pairedhead
+R-ECCT & 42 & 4 & 5.02 & 5.03 & $2.36\!\times\!10^{-1}$ & $2.24\!\times\!10^{-1}$ & 3.23 & 1.228 & $9.96\!\times\!10^{-6}$ & 0 & $1.23\!\times\!10^{-2}$ & 1.55 \\
+ &  & 5 & 7.13 & 7.19 & $4.85\!\times\!10^{-2}$ & $4.28\!\times\!10^{-2}$ & 2.06 & 0.575 & $9.96\!\times\!10^{-6}$ & 0 & $5.75\!\times\!10^{-3}$ & 2.42 \\
+ &  & 6 & 9.82 & 10.04 & $5.03\!\times\!10^{-3}$ & $3.74\!\times\!10^{-3}$ & 1.35 & 0.130 & 0 & 0 & $1.30\!\times\!10^{-3}$ & 3.71 \\
+\midrule
+R-ECCT (epoch-600 run) & 42 & 4 & 4.98 & 5.00 & $2.48\!\times\!10^{-1}$ & $2.33\!\times\!10^{-1}$ & 3.24 & 1.439 & $9.96\!\times\!10^{-6}$ & 0 & $1.44\!\times\!10^{-2}$ & 1.54 \\
+ &  & 5 & 7.05 & 7.12 & $5.31\!\times\!10^{-2}$ & $4.59\!\times\!10^{-2}$ & 2.08 & 0.722 & $9.96\!\times\!10^{-6}$ & 0 & $7.21\!\times\!10^{-3}$ & 2.41 \\
+ &  & 6 & 9.68 & 9.92 & $5.93\!\times\!10^{-3}$ & $4.26\!\times\!10^{-3}$ & 1.35 & 0.167 & 0 & 0 & $1.67\!\times\!10^{-3}$ & 3.69 \\
+\midrule
+R-EEC & 42 & 4 & 4.81 & 4.82 & $2.82\!\times\!10^{-1}$ & $2.65\!\times\!10^{-1}$ & 4.01 & 1.686 & $4.98\!\times\!10^{-5}$ & 0 & $1.68\!\times\!10^{-2}$ & 1.50 \\
+ &  & 5 & 6.76 & 6.83 & $6.81\!\times\!10^{-2}$ & $5.91\!\times\!10^{-2}$ & 2.56 & 0.900 & $9.96\!\times\!10^{-6}$ & 0 & $8.98\!\times\!10^{-3}$ & 2.34 \\
+ &  & 6 & 9.20 & 9.41 & $8.65\!\times\!10^{-3}$ & $6.46\!\times\!10^{-3}$ & 1.58 & 0.219 & 0 & 0 & $2.19\!\times\!10^{-3}$ & 3.79 \\
+\midrule
+R-EEC, soft feedback & 42 & 4 & 4.35 & 4.36 & $3.03\!\times\!10^{-1}$ & $2.97\!\times\!10^{-1}$ & 4.31 & 0.587 & $6.98\!\times\!10^{-5}$ & 0 & $5.86\!\times\!10^{-3}$ & 1.39 \\
+ &  & 5 & 6.08 & 6.10 & $7.66\!\times\!10^{-2}$ & $7.34\!\times\!10^{-2}$ & 2.93 & 0.322 & $9.96\!\times\!10^{-6}$ & 0 & $3.22\!\times\!10^{-3}$ & 2.05 \\
+ &  & 6 & 8.26 & 8.33 & $1.19\!\times\!10^{-2}$ & $1.03\!\times\!10^{-2}$ & 1.85 & 0.154 & 0 & 0 & $1.54\!\times\!10^{-3}$ & 3.25 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!p]
+\caption{Measured Speedup of Early Exit for All Decoders Trained on Polar$(64,32)$}
+\label{tab:speedP64}
+\centering\footnotesize
+\begin{tabular}{@{}lcccccccc@{}}
+\speedhead
+R-ECCT & 1 & 4 & 2.17 & 2.3 & 0.89 / 1.32 & 0.97 / 2.01 & 0.99 / 2.27 & n/a \\
+ &  & 5 & 1.46 & 3.4 & 0.89 / 1.39 & 0.97 / 2.62 & 0.99 / 3.33 & n/a \\
+ &  & 6 & 1.13 & 4.4 & 0.89 / 1.39 & 0.97 / 2.93 & 0.99 / 4.22 & n/a \\
+\midrule
+R-ECCT & 3 & 4 & 2.11 & 2.4 & 0.89 / 1.34 & 0.97 / 2.04 & 0.99 / 2.33 & n/a \\
+ &  & 5 & 1.43 & 3.5 & 0.89 / 1.39 & 0.97 / 2.64 & 0.99 / 3.39 & n/a \\
+ &  & 6 & 1.12 & 4.5 & 0.89 / 1.41 & 0.97 / 2.95 & 0.99 / 4.26 & n/a \\
+\midrule
+R-EEC & 1 & 4 & 2.40 & 2.5 & 0.81 / 0.70 & 0.87 / 1.19 & 0.98 / 2.34 & 0.99 / 2.43 \\
+ &  & 5 & 1.56 & 3.8 & 0.80 / 0.69 & 0.87 / 1.22 & 0.98 / 3.29 & 0.99 / 3.71 \\
+ &  & 6 & 1.16 & 5.2 & 0.80 / 0.71 & 0.86 / 1.22 & 0.98 / 3.92 & 0.99 / 4.83 \\
+\midrule
+R-EEC & 2 & 4 & 2.42 & 2.5 & 0.81 / 0.68 & 0.87 / 1.19 & 0.98 / 2.32 & 0.99 / 2.41 \\
+ &  & 5 & 1.57 & 3.8 & 0.80 / 0.69 & 0.87 / 1.22 & 0.98 / 3.30 & 0.99 / 3.68 \\
+ &  & 6 & 1.16 & 5.2 & 0.80 / 0.70 & 0.87 / 1.23 & 0.98 / 3.88 & 0.99 / 4.82 \\
+\midrule
+R-EEC & 3 & 4 & 2.42 & 2.5 & 0.81 / 0.70 & 0.87 / 1.20 & 0.98 / 2.32 & 0.99 / 2.41 \\
+ &  & 5 & 1.56 & 3.8 & 0.80 / 0.69 & 0.87 / 1.24 & 0.98 / 3.30 & 0.99 / 3.71 \\
+ &  & 6 & 1.16 & 5.2 & 0.80 / 0.70 & 0.87 / 1.25 & 0.98 / 3.94 & 0.99 / 4.84 \\
+\midrule
+R-EEC, soft feedback & 1 & 4 & 2.96 & 2.0 & 0.78 / 0.70 & 0.90 / 1.15 & 0.98 / 1.91 & 0.99 / 1.99 \\
+ &  & 5 & 1.94 & 3.1 & 0.81 / 0.71 & 0.90 / 1.22 & 0.98 / 2.79 & 0.99 / 3.00 \\
+ &  & 6 & 1.33 & 4.5 & 0.82 / 0.71 & 0.90 / 1.24 & 0.98 / 3.59 & 0.99 / 4.29 \\
+\midrule
+R-EEC, soft feedback & 3 & 4 & 2.81 & 2.1 & 0.86 / 0.69 & 0.90 / 1.17 & 0.98 / 2.01 & 0.99 / 2.09 \\
+ &  & 5 & 1.85 & 3.2 & 0.82 / 0.71 & 0.90 / 1.22 & 0.98 / 2.88 & 0.99 / 3.14 \\
+ &  & 6 & 1.31 & 4.6 & 0.82 / 0.71 & 0.90 / 1.24 & 0.98 / 3.61 & 0.99 / 4.36 \\
+\midrule
+R-EEC, plain weight tying & 42 & 4 & 2.36 & 2.5 & 0.75 / 0.61 & 0.85 / 1.22 & 0.98 / 2.35 & 0.99 / 2.47 \\
+ &  & 5 & 1.52 & 3.9 & 0.74 / 0.61 & 0.85 / 1.25 & 0.98 / 3.37 & 0.99 / 3.79 \\
+ &  & 6 & 1.14 & 5.3 & 0.74 / 0.62 & 0.85 / 1.26 & 0.98 / 3.94 & 0.99 / 4.90 \\
+\midrule
+R-EEC, ungated re-injection & 42 & 4 & 2.51 & 2.4 & 0.79 / 0.67 & 0.84 / 1.14 & 0.98 / 2.22 & 0.99 / 2.31 \\
+ &  & 5 & 1.62 & 3.7 & 0.78 / 0.66 & 0.84 / 1.19 & 0.98 / 3.17 & 0.99 / 3.55 \\
+ &  & 6 & 1.19 & 5.0 & 0.78 / 0.67 & 0.84 / 1.19 & 0.98 / 3.81 & 0.99 / 4.72 \\
+\midrule
+R-EEC, no deep supervision & 42 & 4 & 3.48 & 1.7 & 0.81 / 0.68 & 0.87 / 1.06 & 0.98 / 1.65 & 0.99 / 1.68 \\
+ &  & 5 & 2.64 & 2.3 & 0.80 / 0.68 & 0.87 / 1.12 & 0.98 / 2.10 & 0.99 / 2.22 \\
+ &  & 6 & 2.02 & 3.0 & 0.80 / 0.69 & 0.87 / 1.18 & 0.98 / 2.58 & 0.99 / 2.86 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!p]
+\caption{Measured Speedup of Early Exit for All Decoders Trained on BCH$(63,51)$}
+\label{tab:speedBCH}
+\centering\footnotesize
+\begin{tabular}{@{}lcccccccc@{}}
+\speedhead
+R-ECCT & 42 & 4 & 1.71 & 2.9 & 0.86 / 1.14 & 0.96 / 2.28 & 0.99 / 2.83 & 1.00 / 2.89 \\
+ &  & 5 & 1.16 & 4.3 & 0.86 / 1.15 & 0.96 / 2.59 & 1.00 / 4.10 & 1.00 / 4.24 \\
+ &  & 6 & 1.02 & 4.9 & 1.43 / 1.87 & 0.96 / 2.62 & 0.99 / 4.47 & 1.00 / 4.81 \\
+\midrule
+R-EEC & 42 & 4 & 1.93 & 3.1 & 0.80 / 0.68 & 0.83 / 1.07 & 0.98 / 2.73 & 0.99 / 2.99 \\
+ &  & 5 & 1.23 & 4.9 & 0.80 / 0.69 & 0.83 / 1.07 & 0.98 / 3.60 & 0.99 / 4.57 \\
+ &  & 6 & 1.03 & 5.8 & 1.59 / 1.46 & 0.83 / 1.10 & 0.98 / 3.68 & 0.99 / 5.14 \\
+\midrule
+R-EEC, soft feedback & 42 & 4 & 2.05 & 2.9 & 0.82 / 0.70 & 0.81 / 1.02 & 0.98 / 2.56 & 0.99 / 2.81 \\
+ &  & 5 & 1.29 & 4.7 & 0.82 / 0.71 & 0.81 / 1.02 & 0.98 / 3.48 & 0.99 / 4.37 \\
+ &  & 6 & 1.05 & 5.7 & 1.24 / 1.12 & 0.97 / 1.28 & 0.98 / 3.63 & 0.99 / 5.07 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[!p]
+\caption{Measured Speedup of Early Exit for All Decoders Trained on Polar$(128,64)$}
+\label{tab:speedP128}
+\centering\footnotesize
+\begin{tabular}{@{}lcccccccc@{}}
+\speedhead
+R-ECCT & 42 & 4 & 3.23 & 1.5 & 0.96 / 1.40 & 0.99 / 1.52 & 1.00 / 1.54 & n/a \\
+ &  & 5 & 2.06 & 2.4 & 0.97 / 2.06 & 0.99 / 2.28 & 1.00 / 2.40 & n/a \\
+ &  & 6 & 1.35 & 3.7 & 0.97 / 2.58 & 0.99 / 3.38 & 1.00 / 3.65 & n/a \\
+\midrule
+R-EEC & 42 & 4 & 4.01 & 1.5 & 0.75 / 0.76 & 0.94 / 1.28 & 0.99 / 1.44 & 1.00 / 1.48 \\
+ &  & 5 & 2.56 & 2.3 & 0.75 / 0.77 & 0.94 / 1.66 & 0.99 / 2.24 & 1.00 / 2.32 \\
+ &  & 6 & 1.58 & 3.8 & 0.75 / 0.77 & 0.94 / 1.95 & 0.99 / 3.48 & 1.00 / 3.72 \\
+\midrule
+R-EEC, soft feedback & 42 & 4 & 4.31 & 1.4 & 0.74 / 0.73 & 0.93 / 1.19 & 0.99 / 1.35 & 1.00 / 1.38 \\
+ &  & 5 & 2.93 & 2.0 & 0.75 / 0.76 & 0.94 / 1.52 & 0.99 / 1.96 & 1.00 / 2.03 \\
+ &  & 6 & 1.85 & 3.2 & 0.74 / 0.76 & 0.93 / 1.85 & 0.99 / 3.04 & 1.00 / 3.22 \\
+\bottomrule
+\multicolumn{9}{@{}l}{n/a: the batch does not fit in 40~GB.}
+\end{tabular}
+\end{table*}
+
+\bibliographystyle{IEEEtran}
+\bibliography{supp}
+
+\end{document}

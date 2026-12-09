@@ -3,7 +3,7 @@
 Elaheh Bassak and Elvino S. Sousa, Department of Electrical and Computer Engineering, University of Toronto.
 Submitted to ICASSP 2027.
 
-**Supplementary material for the author response: [`rebuttal/`](rebuttal/README.md).**
+**Supplementary material for the author response: [`rebuttal/README.md`](rebuttal/README.md)** (point-by-point answers to the reviewers with tables and figures; in IEEE format as [PDF](rebuttal/supplementary_material.pdf)).
 
 ## Overview
 
@@ -40,6 +40,7 @@ Polar(64,32), with no increase in frame error rate. Details: [`rebuttal/README.m
 | `tools/harvest_results.py` | Collects training logs into CSV tables and BER plots |
 | `tools/aggregate_eval.py` | Collects `X_Eval.py` outputs and original-ECCT logs into tables |
 | `slurm/gen_rebuttal_jobs.sh` | Writes Slurm scripts for the baselines, ablations and evaluation |
+| `tools/make_supplement_figures.py`, `tools/make_supplement_tex.py` | Draw the figures and build the LaTeX source of the supplement (`rebuttal/latex/`) from `rebuttal/rebuttal_results_all.csv` |
 | `Main.py`, `Model.py`, `Codes.py`, `Codes_DB/` | Original ECCT code and parity-check matrices, unmodified ([yoniLc/ECCT](https://github.com/yoniLc/ECCT), MIT license) |
 
 ## Installation
